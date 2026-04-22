@@ -633,6 +633,97 @@ public:
 	/* Called from tTJSNI_Window */
 	virtual void SetPosition(tjs_int l, tjs_int t) override;
 	virtual TVPSDLBitmapCompletion *GetTVPSDLBitmapCompletion() override;
+	void SetNeedsGraphicUpdate() { this->needsGraphicUpdate = true; }
+	// Video underlay — rendered BEFORE game texture so game content stays on top.
+	// We store the logical rect from the VideoOverlay and recompute the physical
+	// dst in TickBeat using the window's live geometry, so it stays correct even
+	// if the window is resized after the overlay was registered.
+	SDL_Texture *video_underlay_texture    = nullptr;
+	// Logical rect in inner (game-coordinate) space; {0,0,0,0} = auto-fill
+	SDL_Rect     video_underlay_logic_rect = {};
+	bool         video_underlay_rect_set   = false; // true when game called Set*
+	bool         video_underlay_active     = false;
+	void SetVideoUnderlay(SDL_Texture *tex, SDL_Rect logic_rect, bool rect_set) {
+		video_underlay_texture    = tex;
+		video_underlay_logic_rect = logic_rect;
+		video_underlay_rect_set   = rect_set;
+		video_underlay_active     = (tex != nullptr);
+	}
+	void ClearVideoUnderlay() {
+		video_underlay_active  = false;
+		video_underlay_texture = nullptr;
+	}
+	// Compute the physical dst rect for SDL_RenderCopy in TickBeat.
+	// Returns the full draw-device area when rect_set is false.
+	SDL_Rect ComputeVideoUnderlayDst() const {
+		SDL_Rect full = {};
+#ifdef KRKRSDL2_ENABLE_ZOOM
+		full.x = this->LastSentDrawDeviceDestRect.left;
+		full.y = this->LastSentDrawDeviceDestRect.top;
+		full.w = this->LastSentDrawDeviceDestRect.get_width();
+		full.h = this->LastSentDrawDeviceDestRect.get_height();
+#else
+		int lw = 0, lh = 0;
+		if (this->renderer) {
+			SDL_RenderGetLogicalSize(this->renderer, &lw, &lh);
+			if (lw == 0 || lh == 0) SDL_GetRendererOutputSize(this->renderer, &lw, &lh);
+		}
+		full.x = 0; full.y = 0; full.w = lw; full.h = lh;
+#endif
+		if (!video_underlay_rect_set ||
+		    (video_underlay_logic_rect.w <= 0 || video_underlay_logic_rect.h <= 0))
+			return full;
+		// Scale logical rect to the same coordinate space as 'full'
+#ifdef KRKRSDL2_ENABLE_ZOOM
+		tjs_int zn = this->ActualZoomNumer, zd = this->ActualZoomDenom;
+		if (zd <= 0) zd = 1;
+		SDL_Rect dst;
+		dst.x = full.x + (int)(((int64_t)video_underlay_logic_rect.x * zn) / zd);
+		dst.y = full.y + (int)(((int64_t)video_underlay_logic_rect.y * zn) / zd);
+		dst.w =          (int)(((int64_t)video_underlay_logic_rect.w * zn) / zd);
+		dst.h =          (int)(((int64_t)video_underlay_logic_rect.h * zn) / zd);
+#else
+		// In no-zoom mode SDL_RenderCopy uses logical coords directly.
+		SDL_Rect dst = video_underlay_logic_rect;
+#endif
+		if (dst.w <= 0 || dst.h <= 0) return full;
+		return dst;
+	}
+	SDL_Renderer *GetSDLRenderer() { return this->renderer; }
+	SDL_Window   *GetSDLWindow()   { return this->window;   }
+	// Accessors for VideoOverlay coordinate mapping
+	SDL_Surface  *GetSDLSurface()                     { return this->surface; }
+	tTVPRect      GetLastSentDrawDeviceDestRect() const {
+#ifdef KRKRSDL2_ENABLE_ZOOM
+		return this->LastSentDrawDeviceDestRect;
+#else
+		// Without zoom the game uses SDL_RenderSetLogicalSize. SDL_RenderCopy
+		// destination rects are in LOGICAL pixel coordinates, so we must return
+		// the logical size here (not the physical output size).
+		if (this->renderer) {
+			int w = 0, h = 0;
+			SDL_RenderGetLogicalSize(this->renderer, &w, &h);
+			if (w == 0 || h == 0) SDL_GetRendererOutputSize(this->renderer, &w, &h);
+			tTVPRect r; r.left = 0; r.top = 0; r.right = w; r.bottom = h;
+			return r;
+		}
+		return tTVPRect();
+#endif
+	}
+	tjs_int       GetActualZoomNumer() const {
+#ifdef KRKRSDL2_ENABLE_ZOOM
+		return this->ActualZoomNumer;
+#else
+		return 1;
+#endif
+	}
+	tjs_int       GetActualZoomDenom() const {
+#ifdef KRKRSDL2_ENABLE_ZOOM
+		return this->ActualZoomDenom;
+#else
+		return 1;
+#endif
+	}
 #ifdef KRKRZ_ENABLE_CANVAS
 	virtual void SetOpenGLScreen(tTVPOpenGLScreen *s) override;
 	virtual void SetSwapInterval(int interval) override;
@@ -938,7 +1029,11 @@ void TVPWindowWindow::SetPaintBoxSize(tjs_int w, tjs_int h)
 			SDL_DestroyTexture(this->texture);
 			this->texture = nullptr;
 		}
-		this->texture = SDL_CreateTexture(this->renderer, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, w, h);
+		this->texture = SDL_CreateTexture(this->renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+		if (this->texture)
+		{
+			SDL_SetTextureBlendMode(this->texture, SDL_BLENDMODE_BLEND);
+		}
 		if (!this->texture)
 		{
 			TVPThrowExceptionMessage(TJS_W("Cannot create texture texture: %1"), ttstr(SDL_GetError()));
@@ -949,7 +1044,7 @@ void TVPWindowWindow::SetPaintBoxSize(tjs_int w, tjs_int h)
 			SDL_FreeSurface(this->surface);
 			this->surface = nullptr;
 		}
-		this->surface = SDL_CreateRGBSurface(0, w, h, 32, 0x00ff0000, 0x0000ff00, 0x000000ff, 0);
+		this->surface = SDL_CreateRGBSurface(0, w, h, 32, 0x00ff0000, 0x0000ff00, 0x000000ff, 0xff000000);
 		if (!this->surface)
 		{
 			TVPThrowExceptionMessage(TJS_W("Cannot create surface: %1"), ttstr(SDL_GetError()));
@@ -1694,6 +1789,12 @@ void TVPWindowWindow::TickBeat()
 			{
 #if defined(KRKRSDL2_ENABLE_ZOOM) || defined(KRKRSDL2_RENDERER_FULL_UPDATES)
 				SDL_RenderFillRect(this->renderer, nullptr);
+				// Render video underlay BEFORE game texture.
+				if (this->video_underlay_active && this->video_underlay_texture)
+				{
+					SDL_Rect udst = this->ComputeVideoUnderlayDst();
+					SDL_RenderCopy(this->renderer, this->video_underlay_texture, nullptr, &udst);
+				}
 #else
 				SDL_Rect logical_rect;
 				SDL_RenderGetLogicalSize(this->renderer, &(logical_rect.w), &(logical_rect.h));
@@ -1704,7 +1805,17 @@ void TVPWindowWindow::TickBeat()
 					SDL_RenderFillRect(this->renderer, nullptr);
 					SDL_RenderSetLogicalSize(this->renderer, logical_rect.w, logical_rect.h);
 				}
+				// Video underlay for non-ZOOM builds
+				if (this->video_underlay_active && this->video_underlay_texture)
+				{
+					SDL_Rect udst = this->ComputeVideoUnderlayDst();
+					SDL_RenderCopy(this->renderer, this->video_underlay_texture, nullptr, &udst);
+				}
 #endif
+				// Game texture always renders on top of the video underlay.
+				// With ltAlpha + BLENDMODE_BLEND: areas where the game has hidden
+				// all its layers produce A=0 and are transparent (video shows
+				// through); visible game layers remain fully opaque on top.
 				if (this->texture)
 				{
 					if (this->surface)
@@ -2845,6 +2956,69 @@ bool TVPWindowWindow::window_receive_event_input(SDL_Event event)
 	}
 	return false;
 }
+
+
+SDL_Renderer *TVPGetCurrentSDLRenderer()
+{
+	if (_currentWindowWindow)
+		return _currentWindowWindow->GetSDLRenderer();
+	return nullptr;
+}
+
+SDL_Window *TVPGetCurrentSDLWindow()
+{
+	if (_currentWindowWindow)
+		return _currentWindowWindow->GetSDLWindow();
+	return nullptr;
+}
+
+SDL_Surface *TVPGetCurrentSDLSurface()
+{
+	if (_currentWindowWindow)
+		return _currentWindowWindow->GetSDLSurface();
+	return nullptr;
+}
+
+tTVPRect TVPGetCurrentDrawDeviceDestRect()
+{
+	if (_currentWindowWindow)
+		return _currentWindowWindow->GetLastSentDrawDeviceDestRect();
+	return tTVPRect();
+}
+
+tjs_int TVPGetCurrentActualZoomNumer()
+{
+	if (_currentWindowWindow)
+		return _currentWindowWindow->GetActualZoomNumer();
+	return 1;
+}
+
+tjs_int TVPGetCurrentActualZoomDenom()
+{
+	if (_currentWindowWindow)
+		return _currentWindowWindow->GetActualZoomDenom();
+	return 1;
+}
+
+// Notify the window that it should re-composite on the next TickBeat.
+void TVPMarkWindowForVideoUpdate()
+{
+	if (_currentWindowWindow)
+		_currentWindowWindow->SetNeedsGraphicUpdate();
+}
+
+void TVPSetWindowVideoUnderlay(SDL_Texture *tex, SDL_Rect logic_rect, bool rect_set)
+{
+	if (_currentWindowWindow)
+		_currentWindowWindow->SetVideoUnderlay(tex, logic_rect, rect_set);
+}
+
+void TVPClearWindowVideoUnderlay()
+{
+	if (_currentWindowWindow)
+		_currentWindowWindow->ClearVideoUnderlay();
+}
+
 
 void sdl_process_events()
 {

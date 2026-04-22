@@ -504,7 +504,10 @@ void TJS_INTF_METHOD tTVPBasicDrawDevice::AddLayerManager(iTVPLayerManager * man
 	}
 	inherited::AddLayerManager(manager);
 
-	manager->SetDesiredLayerType(ltOpaque); // ltOpaque な出力を受け取りたい
+	// ltAlpha: areas where all game layers are hidden produce A=0,
+	// which SDL_BLENDMODE_BLEND uses to let the video underlay show through.
+	// Visible game layers (backgrounds, text, dialogs) remain A=255 on top.
+	manager->SetDesiredLayerType(ltAlpha);
 }
 //---------------------------------------------------------------------------
 void TJS_INTF_METHOD tTVPBasicDrawDevice::SetTargetWindow(HWND wnd, bool is_main)

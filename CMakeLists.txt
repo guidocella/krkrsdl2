@@ -43,6 +43,7 @@ option(KRKRSDL2_EMSCRIPTEN_ENABLE_THREADS "Enable threads for the Emscripten bui
 option(KRKRSDL2_EMSCRIPTEN_ENABLE_SOURCE_MAPS "Enable threads for the Emscripten build." OFF)
 set(KRKRSDL2_EMSCRIPTEN_INITIAL_MEMORY "134217728" CACHE STRING "Initial memory usage for the Emscripten build.")
 option(KRKRSDL2_BUILD_ENABLE_WARNINGS "Enable warnings when building the project." OFF)
+option(OPTION_ENABLE_VIDEOOVERLAY "Enable VideoOverlay using FFmpeg. Requires libavformat, libavcodec, libswscale, libswresample, and libavutil." ON)
 
 if((NOT DEFINED CMAKE_BUILD_TYPE) OR (NOT CMAKE_BUILD_TYPE) OR (CMAKE_BUILD_TYPE STREQUAL ""))
 if(${CMAKE_SYSTEM_NAME} STREQUAL "Emscripten")
@@ -80,6 +81,13 @@ if((OPTION_ENABLE_EXTERNAL_PLUGINS) AND (NOT (VITA OR NINTENDO_SWITCH)))
 set(EVAL_ENABLE_EXTERNAL_PLUGINS ON)
 else()
 set(EVAL_ENABLE_EXTERNAL_PLUGINS OFF)
+endif()
+
+# VideoOverlay via FFmpeg -- not for Emscripten or Win32 (which has DirectShow)
+if((OPTION_ENABLE_VIDEOOVERLAY) AND (NOT (${CMAKE_SYSTEM_NAME} STREQUAL "Emscripten")) AND (NOT WIN32))
+set(EVAL_ENABLE_VIDEOOVERLAY ON)
+else()
+set(EVAL_ENABLE_VIDEOOVERLAY OFF)
 endif()
 
 if(NOT KRKRSDL2_ENABLE_PRECOMPILED_HEADERS)
@@ -457,6 +465,30 @@ list(APPEND KRKRSDL2_DEFINITIONS
 )
 endif()
 
+if(EVAL_ENABLE_VIDEOOVERLAY)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
+    libavformat
+    libavcodec
+    libswscale
+    libswresample
+    libavutil
+)
+list(APPEND KRKRSDL2_DEFINITIONS
+	KRKRSDL2_ENABLE_VIDEOOVERLAY
+)
+list(APPEND KRKRSDL2COMMON_INCLUDES
+	${FFMPEG_INCLUDE_DIRS}
+)
+list(APPEND KRKRSDL2_LIBS
+	PkgConfig::FFMPEG
+)
+# Some distros install FFmpeg headers under a versioned subdir; add that too
+list(APPEND KRKRSDL2_CFLAGS
+	${FFMPEG_CFLAGS_OTHER}
+)
+endif()
+
 if(KRKRSDL2_COMPILER_SUPPORTS_NO_DELETE_NULL_POINTER_CHECKS)
 list(APPEND KRKRSDL2_CXXFLAGS
 	-fno-delete-null-pointer-checks
@@ -674,7 +706,7 @@ set_property(
 	SOURCE ${EMBED_DATA_PATH} ${IOS_RESOURCES_ROOT}/Images.xcassets
 	PROPERTY MACOSX_PACKAGE_LOCATION "Resources"
 )
-target_sources(${KRKRSDL2_NAME} PRIVATE 
+target_sources(${KRKRSDL2_NAME} PRIVATE
 	${EMBED_DATA_PATH}
 	${IOS_RESOURCES_ROOT}/Images.xcassets
 )
@@ -699,7 +731,7 @@ set_property(
 	SOURCE ${EMBED_DATA_PATH} ${MACOS_RESOURCES_ROOT}/krkrsdl2.icns
 	PROPERTY MACOSX_PACKAGE_LOCATION "Resources"
 )
-target_sources(${KRKRSDL2_NAME} PRIVATE 
+target_sources(${KRKRSDL2_NAME} PRIVATE
 	${EMBED_DATA_PATH}
 	${MACOS_RESOURCES_ROOT}/krkrsdl2.icns
 )

@@ -473,3 +473,20 @@ public:
 };
 
 #endif // __TVP_WINDOW_H__
+
+//---------------------------------------------------------------------------
+// Access the SDL renderer/window of the currently active TVP window.
+// Implemented in SDLApplication.cpp.
+//---------------------------------------------------------------------------
+#ifdef KRKRSDL2_ENABLE_VIDEOOVERLAY
+#include <SDL.h>
+extern SDL_Renderer *TVPGetCurrentSDLRenderer();
+extern SDL_Window   *TVPGetCurrentSDLWindow();
+extern SDL_Surface  *TVPGetCurrentSDLSurface();
+extern tTVPRect      TVPGetCurrentDrawDeviceDestRect();
+extern tjs_int       TVPGetCurrentActualZoomNumer();
+extern tjs_int       TVPGetCurrentActualZoomDenom();
+extern void          TVPMarkWindowForVideoUpdate();
+extern void          TVPSetWindowVideoUnderlay(SDL_Texture *tex, SDL_Rect logic_rect, bool rect_set);
+extern void          TVPClearWindowVideoUnderlay();
+#endif // KRKRSDL2_ENABLE_VIDEOOVERLAY
